@@ -2,95 +2,87 @@
 
 declare(strict_types=1);
 
+/**
+ * @author      Andreas Knollmann
+ * @copyright   Copyright (c) 2014-2026 Softwareentwicklung Andreas Knollmann
+ * @license     http://www.opensource.org/licenses/mit-license.php MIT
+ */
+
 namespace Infrangible\RetailStoreSitemap\Model;
 
+use FeWeDev\Base\Variables;
 use Infrangible\Core\Helper\Stores;
-use Infrangible\RetailStore\Model\ResourceModel\Store\CollectionFactory;
 use Infrangible\RetailStore\Model\Store;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Sitemap\Model\ItemProvider\ItemProviderInterface;
+use Magento\Sitemap\Model\SitemapItemInterface;
 use Magento\Sitemap\Model\SitemapItemInterfaceFactory;
 
 /**
- * @author      Andreas Knollmann
- * @copyright   2014-2025 Softwareentwicklung Andreas Knollmann
- * @license     http://www.opensource.org/licenses/mit-license.php MIT
+ * Adds the retail stores to the sitemap of Magento.
  */
 class ItemProvider implements ItemProviderInterface
 {
-    /** @var Stores */
-    protected $storeHelper;
-
-    /** @var CollectionFactory */
-    protected $retailStoreCollectionFactory;
-
-    /** @var SitemapItemInterfaceFactory */
-    protected $itemFactory;
-
+    /**
+     * @param Stores $storeHelper
+     * @param RetailStores $retailStores
+     * @param SitemapItemInterfaceFactory $itemFactory
+     * @param Variables $variables
+     */
     public function __construct(
-        Stores $storeHelper,
-        CollectionFactory $retailStoreCollectionFactory,
-        SitemapItemInterfaceFactory $itemFactory
+        protected Stores $storeHelper,
+        protected RetailStores $retailStores,
+        protected SitemapItemInterfaceFactory $itemFactory,
+        protected Variables $variables
     ) {
-        $this->storeHelper = $storeHelper;
-        $this->retailStoreCollectionFactory = $retailStoreCollectionFactory;
-        $this->itemFactory = $itemFactory;
     }
 
     /**
+     * Returns the retail stores of the store view.
+     *
+     * @param int|string $storeId
+     *
+     * @return SitemapItemInterface[]
      * @throws LocalizedException
      */
     public function getItems($storeId): array
     {
-        $storeId = (int)$storeId;
+        $storeId = $this->variables->intValue($storeId);
 
-        $export = $this->storeHelper->getStoreConfigFlag(
-            'sitemap/retail_store/export',
-            true,
-            $storeId
-        );
-
-        if (! $export) {
+        if (! $this->storeHelper->getStoreConfigFlag('sitemap/retail_store/export', true, $storeId)) {
             return [];
         }
 
-        $collection = $this->retailStoreCollectionFactory->create();
+        $changeFrequency = $this->getValue('changeFrequency', 'yearly', $storeId);
+        $priority = $this->getValue('priority', '0.5', $storeId);
 
-        $collection->addActiveFilter();
-        $collection->addAttributeToSelect('url_key');
-        $collection->addAttributeToSelect('exclude_from_sitemap');
-
-        $changeFrequency = $this->storeHelper->getStoreConfig(
-            'sitemap/retail_store/changeFrequency',
-            'yearly',
-            false,
-            $storeId
-        );
-        $priority = $this->storeHelper->getStoreConfig(
-            'sitemap/retail_store/priority',
-            '0.5',
-            false,
-            $storeId
-        );
-
-        $items = [];
-
-        /** @var Store $retailStore */
-        foreach ($collection as $retailStore) {
-            if ($retailStore->getData('exclude_from_sitemap')) {
-                continue;
-            }
-
-            $items[] = $this->itemFactory->create(
+        return array_map(
+            fn(Store $retailStore): SitemapItemInterface => $this->itemFactory->create(
                 [
-                    'url'             => $retailStore->getUrlPath(),
-                    'updatedAt'       => $retailStore->getUpdatedAt(),
+                    'url'             => $this->retailStores->getPath($retailStore, $storeId),
+                    'updatedAt'       => $retailStore->getData('updated_at'),
                     'changeFrequency' => $changeFrequency,
                     'priority'        => $priority
                 ]
-            );
-        }
+            ),
+            $this->retailStores->getRetailStores($storeId)
+        );
+    }
 
-        return $items;
+    /**
+     * Returns a value of the configuration of the store view.
+     *
+     * @param string $field
+     * @param string $defaultValue
+     * @param int $storeId
+     *
+     * @return string
+     */
+    protected function getValue(string $field, string $defaultValue, int $storeId): string
+    {
+        return $this->variables->stringValueOrDefault(
+            $this->storeHelper->getStoreConfig('sitemap/retail_store/' . $field, $defaultValue, false, $storeId),
+            $defaultValue
+        );
     }
 }
